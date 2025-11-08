@@ -11,12 +11,21 @@ from app.models.item import Base
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: create tables
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    # Startup: create tables (only if database is configured)
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        print("✅ Database connection successful - tables created")
+    except Exception as e:
+        print(f"⚠️  Database not available: {e}")
+        print("ℹ️  API will start without database connection")
+        print("ℹ️  Configure DATABASE_URL in .env to enable database features")
     yield
     # Shutdown: close connections
-    await engine.dispose()
+    try:
+        await engine.dispose()
+    except Exception:
+        pass
 
 
 app = FastAPI(

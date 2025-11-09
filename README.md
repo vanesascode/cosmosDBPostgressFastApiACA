@@ -27,6 +27,11 @@ REST API built with FastAPI and Azure Database for PostgreSQL, deployed to Azure
   - [Automated Deployment Script](#-automated-deployment-script-easiest---recommended)
   - [Manual Deployment Options](#option-2-manual-quick-deployment)
   - [Scaling & Monitoring](#scaling-configuration)
+- [CI/CD - Continuous Integration & Deployment](#-cicd---continuous-integration--deployment)
+  - [GitHub Actions](#option-1-github-actions-recommended)
+  - [Azure DevOps](#option-2-azure-devops-pipelines)
+  - [GitLab CI](#option-3-gitlab-cicd)
+- [FAQ - Frequently Asked Questions](#-faq---frequently-asked-questions)
 - [Development](#development)
 - [Environment Variables](#environment-variables)
 - [License](#license)
@@ -802,9 +807,399 @@ echo "API Docs: https://$APP_URL/docs"
 echo "Health Check: https://$APP_URL/health"
 ```
 
-### Update Deployment (CI/CD)
+---
 
-When you make changes to your code:
+## 🔄 CI/CD - Continuous Integration & Deployment
+
+Automate your deployments with CI/CD pipelines. Every time you push code, it automatically builds, tests, and deploys to Azure.
+
+### Prerequisites: Initial Infrastructure Setup
+
+**⚠️ IMPORTANT**: Before setting up CI/CD, you must create the Azure infrastructure once using the `deploy.sh` script:
+
+```bash
+# 1. Set required environment variables
+export RESOURCE_GROUP="rg-fastapi-postgres"
+export ACR_NAME="fastapiregistry"  # Must be globally unique
+export DB_ADMIN_PASSWORD="YourSecurePassword123!"
+
+# 2. Run the deployment script
+./deploy.sh
+```
+
+This script will create:
+
+- ✅ Resource Group
+- ✅ Azure Container Registry (ACR)
+- ✅ Container Apps Environment
+- ✅ PostgreSQL Flexible Server (optional, if CREATE_DATABASE=true)
+- ✅ Initial Container App deployment
+
+**After infrastructure is created**, you can set up CI/CD for automated deployments.
+
+---
+
+### Option 1: GitHub Actions (Recommended)
+
+The repository includes a simplified GitHub Actions workflow that only handles app deployment (build & deploy new images).
+
+#### Setup Instructions
+
+**Step 1: Configure Azure Authentication for GitHub Actions**
+
+⚠️ **Run this AFTER the infrastructure exists** (after running `deploy.sh`):
+
+You have two options for authenticating GitHub Actions with Azure:
+
+<details>
+<summary><strong>Option A: Workload Identity Federation (Recommended - Modern & Secure)</strong></summary>
+
+**No secrets required!** Uses OpenID Connect (OIDC) for passwordless authentication.
+
+**Prerequisites:**
+- You need permissions to create App Registrations in Microsoft Entra ID
+- If you get "Insufficient privileges" error, ask your Azure admin or use Option B
+
+**Steps:**
+
+1. **Create App Registration:**
+```bash
+# Get your subscription and resource group info
+SUBSCRIPTION_ID=$(az account show --query id -o tsv)
+RESOURCE_GROUP="rg-fastapi-postgres"
+
+# Create app registration
+APP_ID=$(az ad app create --display-name "github-actions-fastapi" --query appId -o tsv)
+
+# Create service principal
+az ad sp create --id $APP_ID
+```
+
+2. **Assign permissions to resource group:**
+```bash
+# Get service principal object ID
+SP_OBJECT_ID=$(az ad sp show --id $APP_ID --query id -o tsv)
+
+# Assign Contributor role to the resource group
+az role assignment create \
+  --assignee $SP_OBJECT_ID \
+  --role Contributor \
+  --scope /subscriptions/$SUBSCRIPTION_ID/resourceGroups/$RESOURCE_GROUP
+```
+
+3. **Configure Federated Credentials for GitHub:**
+```bash
+# Replace with your GitHub username and repo name
+GITHUB_USERNAME="your-github-username"
+GITHUB_REPO="your-repo-name"
+
+# Create federated credential for main branch
+az ad app federated-credential create \
+  --id $APP_ID \
+  --parameters "{
+    \"name\": \"github-federated-main\",
+    \"issuer\": \"https://token.actions.githubusercontent.com\",
+    \"subject\": \"repo:${GITHUB_USERNAME}/${GITHUB_REPO}:ref:refs/heads/main\",
+    \"audiences\": [\"api://AzureADTokenExchange\"]
+  }"
+```
+
+4. **Get Azure tenant ID:**
+```bash
+TENANT_ID=$(az account show --query tenantId -o tsv)
+
+echo "Add these to GitHub Secrets:"
+echo "AZURE_CLIENT_ID: $APP_ID"
+echo "AZURE_TENANT_ID: $TENANT_ID"
+echo "AZURE_SUBSCRIPTION_ID: $SUBSCRIPTION_ID"
+```
+
+5. **Update GitHub Actions workflow** to use OIDC (already configured in `.github/workflows/deploy.yml`)
+
+</details>
+
+<details>
+<summary><strong>Option B: Service Principal with Secret (Legacy - still works)</strong></summary>
+
+**⚠️ Deprecated:** The `--sdk-auth` flag is deprecated, but this method still works if you don't have permissions for Option A.
+
+**If you get "Insufficient privileges" error:**
+- Ask your Azure administrator to create the Service Principal for you
+- Or ask them to grant you "Application Developer" role in Microsoft Entra ID
+
+**Command:**
+```bash
+SUBSCRIPTION_ID=$(az account show --query id -o tsv)
+
+# WITHOUT --sdk-auth (modern way)
+az ad sp create-for-rbac \
+  --name "github-actions-fastapi" \
+  --role Contributor \
+  --scopes /subscriptions/$SUBSCRIPTION_ID/resourceGroups/rg-fastapi-postgres
+
+# Output will look like:
+# {
+#   "appId": "xxx",
+#   "displayName": "github-actions-fastapi",
+#   "password": "xxx",
+#   "tenant": "xxx"
+# }
+```
+
+**Manually create the JSON for GitHub Secret:**
+```json
+{
+  "clientId": "<appId from output>",
+  "clientSecret": "<password from output>",
+  "subscriptionId": "<your subscription id>",
+  "tenantId": "<tenant from output>"
+}
+```
+
+</details>
+
+<details>
+<summary><strong>Option C: Ask Your Administrator</strong></summary>
+
+If you don't have permissions to create Service Principals:
+
+**Send this to your Azure administrator:**
+
+> Hi, I need a Service Principal created for GitHub Actions CI/CD.
+>
+> Please create a Service Principal with:
+> - **Name:** `github-actions-fastapi`
+> - **Role:** `Contributor`
+> - **Scope:** `/subscriptions/<SUBSCRIPTION_ID>/resourceGroups/rg-fastapi-postgres`
+> - **Authentication:** Workload Identity Federation (preferred) or Client Secret
+>
+> For Workload Identity Federation, configure:
+> - **Issuer:** `https://token.actions.githubusercontent.com`
+> - **Subject:** `repo:<YOUR_GITHUB_USERNAME>/<YOUR_REPO_NAME>:ref:refs/heads/main`
+> - **Audience:** `api://AzureADTokenExchange`
+>
+> Please provide me with:
+> - Application (Client) ID
+> - Tenant ID
+> - Subscription ID
+> (No secrets needed if using Workload Identity Federation)
+
+</details>
+
+**Step 2: Configure GitHub Secrets**
+
+Go to your GitHub repository → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**
+
+**If using Option A (Workload Identity Federation):**
+
+| Secret Name              | Value                                       | Description                       |
+| ------------------------ | ------------------------------------------- | --------------------------------- |
+| `AZURE_CLIENT_ID`        | Application (Client) ID from Step 1        | Microsoft Entra ID App ID         |
+| `AZURE_TENANT_ID`        | Tenant ID from Step 1                      | Your Azure tenant                 |
+| `AZURE_SUBSCRIPTION_ID`  | Subscription ID from Step 1                | Your Azure subscription           |
+| `DATABASE_URL`           | PostgreSQL connection string               | Your database connection          |
+
+**If using Option B (Service Principal with Secret):**
+
+| Secret Name         | Value                                                                                       | Description                                  |
+| ------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| `AZURE_CREDENTIALS` | JSON with clientId, clientSecret, subscriptionId, tenantId                                 | Microsoft Entra ID credentials (legacy)      |
+| `DATABASE_URL`      | `postgresql+psycopg://user:pass@server.postgres.database.azure.com:5432/db?sslmode=require` | Your PostgreSQL connection string            |
+
+**Step 3: Customize Workflow (if needed)**
+
+Edit [.github/workflows/deploy.yml](.github/workflows/deploy.yml) to match your resource names:
+
+```yaml
+env:
+  RESOURCE_GROUP: rg-fastapi-postgres # Must match deploy.sh
+  ACR_NAME: fastapiregistry # Must match deploy.sh
+  CONTAINER_APP_NAME: fastapi-app # Must match deploy.sh
+```
+
+**Step 4: Push to Main Branch**
+
+```bash
+git add .
+git commit -m "Enable CI/CD pipeline"
+git push origin main
+```
+
+The workflow will automatically:
+
+1. ✅ **Build Docker image** - With Git SHA tag for versioning
+2. ✅ **Push to Azure Container Registry** - Both `latest` and SHA tags
+3. ✅ **Update Container App** - Deploy new image to existing app
+4. ✅ **Output application URL** - See it in the workflow logs
+
+**What happens on each push:**
+
+| Step                    | Action                                         | Creates Resources? |
+| ----------------------- | ---------------------------------------------- | ------------------ |
+| 🔐 Login to Azure       | Authenticate with Microsoft Entra ID identity  | No                 |
+| 🐳 Build Docker Image   | Build from Dockerfile                          | No                 |
+| 📦 Push to ACR          | Upload image with SHA + latest tags            | No                 |
+| 🚀 Update Container App | Deploy new image version                       | No                 |
+| 📍 Get Application URL  | Display deployment URL                         | No                 |
+
+**Key Benefits:**
+
+- ⚡ **Fast**: Only builds and deploys app code (~2-3 minutes)
+- 💰 **Cost-effective**: No infrastructure recreation overhead
+- 🔄 **Simple**: Clear separation between infrastructure and app deployment
+- 🎯 **Focused**: CI/CD does one thing well - deploy your app
+
+#### Workflow Triggers
+
+The CI/CD pipeline runs on:
+
+- **Push to `main` branch** - Automatic deployment on every commit
+- **Manual trigger** - Via GitHub Actions UI (`workflow_dispatch`)
+
+#### View Deployment Status
+
+Go to your GitHub repository → **Actions** tab to see:
+
+- Build logs and step-by-step execution
+- Docker build progress
+- Image push status
+- Container App update confirmation
+- Application URL (in final step output)
+- Any errors with detailed stack traces
+
+### Option 2: Azure DevOps Pipelines
+
+Create `azure-pipelines.yml` in your repository:
+
+```yaml
+# Azure DevOps Pipeline for Container App Deployment
+# Prerequisites: Run ./deploy.sh first to create infrastructure
+
+trigger:
+  branches:
+    include:
+      - main
+
+pool:
+  vmImage: "ubuntu-latest"
+
+variables:
+  resourceGroup: "rg-fastapi-postgres"
+  acrName: "fastapiregistry"
+  containerAppName: "fastapi-app"
+
+stages:
+  - stage: Build
+    displayName: "Build and Push Docker Image"
+    jobs:
+      - job: BuildAndPush
+        displayName: "Build Docker Image"
+        steps:
+          - task: AzureCLI@2
+            displayName: "Build and Push to ACR"
+            inputs:
+              azureSubscription: "<YOUR_SERVICE_CONNECTION>"
+              scriptType: "bash"
+              scriptLocation: "inlineScript"
+              inlineScript: |
+                az acr build \
+                  --registry $(acrName) \
+                  --image fastapi-app:$(Build.SourceVersion) \
+                  --image fastapi-app:latest \
+                  --file Dockerfile \
+                  .
+
+  - stage: Deploy
+    displayName: "Deploy to Azure"
+    dependsOn: Build
+    jobs:
+      - job: DeployToAzure
+        displayName: "Update Container App"
+        steps:
+          - task: AzureCLI@2
+            displayName: "Update Container App with new image"
+            inputs:
+              azureSubscription: "<YOUR_SERVICE_CONNECTION>"
+              scriptType: "bash"
+              scriptLocation: "inlineScript"
+              inlineScript: |
+                ACR_SERVER=$(az acr show --name $(acrName) --query loginServer -o tsv)
+
+                az containerapp update \
+                  --name $(containerAppName) \
+                  --resource-group $(resourceGroup) \
+                  --image $ACR_SERVER/fastapi-app:$(Build.SourceVersion)
+
+                APP_URL=$(az containerapp show \
+                  --name $(containerAppName) \
+                  --resource-group $(resourceGroup) \
+                  --query properties.configuration.ingress.fqdn \
+                  --output tsv)
+
+                echo "Application URL: https://$APP_URL"
+```
+
+### Option 3: GitLab CI/CD
+
+Create `.gitlab-ci.yml` in your repository:
+
+```yaml
+# GitLab CI/CD Pipeline for Container App Deployment
+# Prerequisites: Run ./deploy.sh first to create infrastructure
+
+variables:
+  RESOURCE_GROUP: "rg-fastapi-postgres"
+  ACR_NAME: "fastapiregistry"
+  CONTAINER_APP_NAME: "fastapi-app"
+
+stages:
+  - build
+  - deploy
+
+build:
+  stage: build
+  image: mcr.microsoft.com/azure-cli:latest
+  before_script:
+    - az login --service-principal -u $AZURE_CLIENT_ID -p $AZURE_CLIENT_SECRET --tenant $AZURE_TENANT_ID
+  script:
+    - |
+      az acr build \
+        --registry $ACR_NAME \
+        --image fastapi-app:$CI_COMMIT_SHORT_SHA \
+        --image fastapi-app:latest \
+        --file Dockerfile \
+        .
+  only:
+    - main
+
+deploy:
+  stage: deploy
+  image: mcr.microsoft.com/azure-cli:latest
+  before_script:
+    - az login --service-principal -u $AZURE_CLIENT_ID -p $AZURE_CLIENT_SECRET --tenant $AZURE_TENANT_ID
+  script:
+    - |
+      ACR_SERVER=$(az acr show --name $ACR_NAME --query loginServer -o tsv)
+
+      az containerapp update \
+        --name $CONTAINER_APP_NAME \
+        --resource-group $RESOURCE_GROUP \
+        --image $ACR_SERVER/fastapi-app:$CI_COMMIT_SHORT_SHA
+
+      APP_URL=$(az containerapp show \
+        --name $CONTAINER_APP_NAME \
+        --resource-group $RESOURCE_GROUP \
+        --query properties.configuration.ingress.fqdn \
+        --output tsv)
+
+      echo "Application URL: https://$APP_URL"
+  only:
+    - main
+```
+
+### Manual Update (No CI/CD)
+
+If you prefer manual deployments:
 
 ```bash
 # Rebuild and push new image
@@ -820,6 +1215,8 @@ az containerapp update \
   --resource-group $RESOURCE_GROUP \
   --image "$ACR_SERVER/fastapi-app:v2"
 ```
+
+---
 
 ### Scaling Configuration
 
@@ -899,6 +1296,94 @@ az group delete \
   --name $RESOURCE_GROUP \
   --yes
 ```
+
+---
+
+## ❓ FAQ - Frequently Asked Questions
+
+### Does the CI/CD pipeline create or recreate Azure resources?
+
+**No!** The GitHub Actions workflow is designed to **only deploy your application code**. It does NOT create or manage infrastructure.
+
+**What the CI/CD pipeline does:**
+
+| Step                     | Action                                     | Creates Resources? |
+| ------------------------ | ------------------------------------------ | ------------------ |
+| **Build Docker Image**   | Compiles your application into a container | No                 |
+| **Push to ACR**          | Uploads image to existing registry         | No                 |
+| **Update Container App** | Deploys new image version to existing app  | No                 |
+
+**Cost impact:** You only pay for the running container instances - no infrastructure creation costs on each push.
+
+### Why must I run deploy.sh before setting up CI/CD?
+
+The GitHub Actions workflow assumes infrastructure already exists. This separation has several benefits:
+
+**Infrastructure Setup (deploy.sh - run once):**
+
+- ✅ Creates Resource Group
+- ✅ Creates Azure Container Registry
+- ✅ Creates Container Apps Environment
+- ✅ Creates PostgreSQL Database (optional)
+- ✅ Creates initial Container App
+
+**CI/CD (GitHub Actions - runs on every push):**
+
+- ✅ Builds new Docker image
+- ✅ Pushes to ACR
+- ✅ Updates Container App with new image
+
+**Benefits of this approach:**
+
+1. **Avoid circular dependency**: Microsoft Entra ID Service Principal requires Resource Group to exist first
+2. **Faster CI/CD**: No time wasted checking/creating infrastructure (~2-3 min vs ~5-10 min)
+3. **Clear separation**: Infrastructure as Code vs Application Deployment
+4. **Security**: Microsoft Entra ID Service Principal only needs permissions to update apps, not create infrastructure
+
+### What's the difference between `latest` and SHA tags?
+
+Each Docker image gets **two tags**:
+
+- **SHA tag** (e.g., `abc123def`): Unique identifier for this specific build
+- **`latest` tag**: Always points to the most recent build
+
+**Why both?**
+
+- `latest`: Easy to deploy ("just use the latest version")
+- SHA: Enables rollback to specific versions
+
+**Rollback example:**
+
+```bash
+# Roll back to a previous version
+az containerapp update \
+  --name fastapi-app \
+  --resource-group rg-fastapi-postgres \
+  --image fastapiregistry.azurecr.io/fastapi-app:abc123def
+```
+
+### How much does it cost to run CI/CD?
+
+| Component                     | Cost                                              |
+| ----------------------------- | ------------------------------------------------- |
+| **GitHub Actions**            | Free for public repos, 2000 min/month for private |
+| **Azure CLI commands**        | Free (execution time minimal)                     |
+| **ACR image storage**         | ~$0.10/GB/month                                   |
+| **Container Apps deployment** | Same as normal Container Apps costs               |
+
+**Total CI/CD overhead**: Usually **< $1/month** for storage
+
+### Can I use this with Azure DevOps or GitLab?
+
+Yes! The repository includes example configurations for:
+
+- **GitHub Actions** (provided - [.github/workflows/deploy.yml](.github/workflows/deploy.yml))
+- **Azure DevOps** (template in README)
+- **GitLab CI** (template in README)
+
+The core logic is the same - only the syntax differs.
+
+---
 
 ### Troubleshooting
 

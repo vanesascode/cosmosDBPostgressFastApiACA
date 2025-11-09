@@ -1,0 +1,81 @@
+# CI/CD Pipeline for Azure Container Apps
+# This workflow only handles app deployment (build & push image, update container app)
+# Prerequisites: Infrastructure must be created first using ./deploy.sh script
+#
+# Supports two authentication methods:
+# 1. Workload Identity Federation (OIDC) - Recommended, uses AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID
+# 2. Service Principal with Secret - Legacy, uses AZURE_CREDENTIALS
+
+name: Deploy to Azure Container Apps
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch: # Allows manual trigger from Github interface
+
+env:
+  RESOURCE_GROUP: rg-fastapi-postgres
+  ACR_NAME: fastapiregistry
+  CONTAINER_APP_NAME: fastapi-app
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write  # Required for OIDC authentication
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Azure Login (OIDC or Service Principal)
+        uses: azure/login@v2
+        with:
+          # Option 1: Workload Identity Federation (if AZURE_CLIENT_ID is set)
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          # Option 2: Service Principal with Secret (if AZURE_CREDENTIALS is set)
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Build and Push Docker Image to ACR
+        run: |
+          echo "Building Docker image and pushing to ACR..."
+          az acr build \
+            --registry ${{ env.ACR_NAME }} \
+            --image fastapi-app:${{ github.sha }} \
+            --image fastapi-app:latest \
+            --file Dockerfile \
+            .
+
+      - name: Get ACR Login Server
+        id: acr
+        run: |
+          ACR_SERVER=$(az acr show --name ${{ env.ACR_NAME }} --query loginServer -o tsv)
+          echo "server=$ACR_SERVER" >> $GITHUB_OUTPUT
+
+      - name: Update Container App with New Image
+        run: |
+          echo "Updating Container App with new image..."
+          az containerapp update \
+            --name ${{ env.CONTAINER_APP_NAME }} \
+            --resource-group ${{ env.RESOURCE_GROUP }} \
+            --image ${{ steps.acr.outputs.server }}/fastapi-app:${{ github.sha }}
+
+      - name: Get Application URL
+        run: |
+          APP_URL=$(az containerapp show \
+            --name ${{ env.CONTAINER_APP_NAME }} \
+            --resource-group ${{ env.RESOURCE_GROUP }} \
+            --query properties.configuration.ingress.fqdn \
+            --output tsv)
+
+          echo "======================================"
+          echo "🚀 Application deployed successfully!"
+          echo "======================================"
+          echo "📍 URL: https://$APP_URL"
+          echo "📚 API Docs: https://$APP_URL/docs"
+          echo "💚 Health: https://$APP_URL/health"
+          echo "======================================"

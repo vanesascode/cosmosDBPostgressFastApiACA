@@ -12,20 +12,32 @@ from app.models.item import Base
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup: create tables (only if database is configured)
-    try:
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
-        print("✅ Database connection successful - tables created")
-    except Exception as e:
-        print(f"⚠️  Database not available: {e}")
+    if not settings.database_url:
+        print("⚠️  DATABASE_URL not configured")
         print("ℹ️  API will start without database connection")
-        print("ℹ️  Configure DATABASE_URL in .env to enable database features")
+        print("ℹ️  Options:")
+        print("   1. Copy .env.sqlite to .env for local SQLite")
+        print("   2. Copy .env.docker to .env for Docker PostgreSQL")
+        print("   3. Copy .env.azure to .env for Azure Database for PostgreSQL")
+    else:
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            print(f"✅ Database connection successful - tables created")
+            print(f"   Using: {settings.database_url.split('@')[0].split('://')[0]}://...")
+        except Exception as e:
+            print(f"⚠️  Database connection failed: {e}")
+            print("ℹ️  API will start without database connection")
+            print("ℹ️  Check your DATABASE_URL in .env file")
+
     yield
+
     # Shutdown: close connections
-    try:
-        await engine.dispose()
-    except Exception:
-        pass
+    if settings.database_url:
+        try:
+            await engine.dispose()
+        except Exception:
+            pass
 
 
 app = FastAPI(

@@ -9,6 +9,7 @@ dependencies = [
     "uvicorn[standard]",
     "sqlalchemy[asyncio]",
     "psycopg[binary]",
+    "aiosqlite",
     "pydantic",
     "pydantic-settings",
     "python-dotenv",

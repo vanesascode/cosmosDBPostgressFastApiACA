@@ -1,6 +1,36 @@
-# FastAPI with Azure Cosmos DB for PostgreSQL and CI/CD for Azure Container Apps
+# FastAPI with Azure Database for PostgreSQL and CI/CD for Azure Container Apps
 
-REST API built with FastAPI and Azure Cosmos DB for PostgreSQL, deployed to Azure Container Apps with CI/CD automation.
+REST API built with FastAPI and Azure Database for PostgreSQL, deployed to Azure Container Apps with CI/CD automation.
+
+## 📑 Table of Contents
+
+- [Architecture](#architecture)
+- [Technologies](#technologies)
+- [Features](#features)
+- [Project Structure](#project-structure)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Running Locally](#running-locally)
+  - [Without Database (API Documentation Only)](#without-database-api-documentation-only)
+  - [With SQLite (Easiest - No Docker Required)](#with-sqlite-easiest---no-docker-required)
+  - [With Docker Compose (Recommended for PostgreSQL Development)](#with-docker-compose-recommended-for-postgresql-development)
+  - [With Local PostgreSQL](#with-local-postgresql)
+- [API Endpoints](#api-endpoints)
+- [Data Model](#data-model)
+- [Azure Database for PostgreSQL Setup](#-azure-database-for-postgresql---flexible-server-setup)
+  - [Prerequisites](#prerequisites)
+  - [Step-by-Step Guide](#step-1-create-azure-database-for-postgresql---flexible-server)
+  - [Cost Optimization](#cost-optimization)
+  - [Troubleshooting](#troubleshooting)
+- [Docker Containerization](#-docker-containerization)
+- [Azure Container Apps Deployment](#️-azure-container-apps-deployment)
+  - [Automated Deployment Script](#-automated-deployment-script-easiest---recommended)
+  - [Manual Deployment Options](#option-2-manual-quick-deployment)
+  - [Scaling & Monitoring](#scaling-configuration)
+- [Development](#development)
+- [Environment Variables](#environment-variables)
+- [License](#license)
+- [Contributing](#contributing)
 
 ## Architecture
 
@@ -453,13 +483,442 @@ az postgres flexible-server update \
 - Always use `sslmode=require` in the connection string
 - Azure Cosmos DB for PostgreSQL requires SSL connections
 
-## Docker Deployment
+## 🐳 Docker Containerization
 
-(Coming soon: Dockerfile and docker-compose.yml for containerization)
+The application includes a production-ready Dockerfile for containerization.
 
-## Azure Container Apps Deployment
+### Build Docker Image Locally
 
-(Coming soon: CI/CD pipeline configuration for automated deployment to Azure Container Apps)
+```bash
+# Build the image
+docker build -t fastapi-postgres-app .
+
+# Run the container
+docker run -d \
+  --name fastapi-app \
+  -p 8000:8000 \
+  -e DATABASE_URL="postgresql+psycopg://user:pass@host:5432/db?sslmode=require" \
+  fastapi-postgres-app
+
+# Check logs
+docker logs fastapi-app
+
+# Stop and remove
+docker stop fastapi-app
+docker rm fastapi-app
+```
+
+### Test with Local PostgreSQL via Docker Compose
+
+```bash
+# Start both PostgreSQL and the app
+docker-compose up -d
+
+# The API will be available at http://localhost:8000
+```
+
+## ☁️ Azure Container Apps Deployment
+
+Deploy your FastAPI application to **Azure Container Apps** - a serverless container platform with auto-scaling and high availability.
+
+### Prerequisites
+
+- Azure CLI logged in: `az login`
+- Docker installed locally (only needed for local builds)
+- Azure Database for PostgreSQL (optional - can be created by script)
+
+### 🚀 Automated Deployment Script (Easiest - Recommended)
+
+The repository includes **`deploy.sh`** - a bash script that automates the entire deployment process.
+
+**What it does:**
+
+- ✅ Creates Resource Group
+- ✅ (Optional) Creates PostgreSQL Database
+- ✅ Creates Azure Container Registry (ACR)
+- ✅ Builds and pushes Docker image to ACR
+- ✅ Creates Container Apps Environment
+- ✅ Deploys Container App
+- ✅ Configures database connection automatically
+
+#### Basic Usage (Container App only)
+
+```bash
+# Make executable
+chmod +x deploy.sh
+
+# Deploy (without creating database)
+./deploy.sh
+```
+
+#### Full Stack Deployment (Database + Container App)
+
+```bash
+# Export database password
+export DB_ADMIN_PASSWORD='YourSecurePassword123!'
+
+# Deploy everything including PostgreSQL database
+CREATE_DATABASE=true ./deploy.sh
+```
+
+This creates the complete infrastructure:
+
+- Azure Database for PostgreSQL (Burstable B1ms) ~$12-15/month
+- Azure Container Registry (Basic) ~$5/month
+- Azure Container App (0.5 vCPU, 1GB) ~$2-5/month
+- **Total: ~$20-25/month**
+
+#### Customization
+
+Customize the deployment with environment variables:
+
+```bash
+# Example: Custom configuration
+export RESOURCE_GROUP="my-custom-rg"
+export LOCATION="eastus"
+export CONTAINER_APP_NAME="my-api"
+export DB_ADMIN_PASSWORD='SecurePass123!'
+
+# Deploy with custom settings
+CREATE_DATABASE=true ./deploy.sh
+```
+
+**Available Variables:**
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `RESOURCE_GROUP` | Resource group name | `rg-fastapi-postgres` |
+| `LOCATION` | Azure region | `spaincentral` |
+| `ACR_NAME` | Container registry name | Auto-generated |
+| `CONTAINER_APP_NAME` | App name | `fastapi-app` |
+| `CONTAINER_APP_ENV` | Container Apps environment | `fastapi-env` |
+| `IMAGE_TAG` | Docker image tag | `latest` |
+| `CREATE_DATABASE` | Create PostgreSQL? (`true`/`false`) | `false` |
+| `DB_SERVER_NAME` | Database server name | Auto-generated |
+| `DB_ADMIN_USER` | Database username | `azureuser` |
+| `DB_ADMIN_PASSWORD` | Database password | Required if CREATE_DATABASE=true |
+| `DB_NAME` | Database name | `fastapi_db` |
+
+#### Script vs Infrastructure as Code (IaC)
+
+**What is `deploy.sh`?**
+
+- ✅ Bash script executing Azure CLI commands sequentially
+- ✅ **Imperative** approach (step-by-step commands)
+- ✅ Easy to read, understand, and modify
+- ✅ Good for learning and quick deployments
+- ❌ Not idempotent (running multiple times may cause errors)
+- ❌ No state management
+
+**Infrastructure as Code (IaC) alternatives:**
+| Tool | Type | Best For |
+|------|------|----------|
+| **Terraform** | Cloud-agnostic | Multi-cloud environments |
+| **Bicep** | Azure-native | Azure-only projects |
+| **ARM Templates** | Azure-native | Complex Azure deployments |
+| **Pulumi** | Multi-language | Developers preferring code |
+
+**IaC Advantages:**
+
+- ✅ **Declarative** (describe desired state, not steps)
+- ✅ **Idempotent** (safe to run multiple times)
+- ✅ **State management** (tracks current infrastructure)
+- ✅ **Version control** for infrastructure
+- ✅ **Drift detection** (detect manual changes)
+
+**When to use what:**
+
+- **`deploy.sh`**: Development, testing, learning, quick prototypes
+- **IaC (Terraform/Bicep)**: Production, team environments, complex infrastructure
+
+For production deployments, consider migrating to Terraform or Bicep.
+
+---
+
+### Option 2: Manual Quick Deployment
+
+Use this method if you prefer running commands manually:
+
+```bash
+# Set variables
+RESOURCE_GROUP="rg-fastapi-postgres"
+LOCATION="spaincentral"
+ACR_NAME="fastapiregistry$(date +%s)"  # Must be globally unique
+CONTAINER_APP_ENV="fastapi-env"
+CONTAINER_APP_NAME="fastapi-app"
+
+# Create Azure Container Registry (ACR)
+az acr create \
+  --resource-group $RESOURCE_GROUP \
+  --name $ACR_NAME \
+  --sku Basic \
+  --admin-enabled true
+
+# Build and push image to ACR
+az acr build \
+  --registry $ACR_NAME \
+  --image fastapi-app:latest \
+  --file Dockerfile \
+  .
+
+# Create Container Apps Environment
+az containerapp env create \
+  --name $CONTAINER_APP_ENV \
+  --resource-group $RESOURCE_GROUP \
+  --location $LOCATION
+
+# Get ACR credentials
+ACR_SERVER=$(az acr show --name $ACR_NAME --query loginServer -o tsv)
+ACR_USERNAME=$(az acr credential show --name $ACR_NAME --query username -o tsv)
+ACR_PASSWORD=$(az acr credential show --name $ACR_NAME --query "passwords[0].value" -o tsv)
+
+# Deploy Container App
+az containerapp create \
+  --name $CONTAINER_APP_NAME \
+  --resource-group $RESOURCE_GROUP \
+  --environment $CONTAINER_APP_ENV \
+  --image "$ACR_SERVER/fastapi-app:latest" \
+  --target-port 8000 \
+  --ingress external \
+  --registry-server $ACR_SERVER \
+  --registry-username $ACR_USERNAME \
+  --registry-password $ACR_PASSWORD \
+  --cpu 0.5 \
+  --memory 1.0Gi \
+  --min-replicas 1 \
+  --max-replicas 3 \
+  --env-vars \
+    DATABASE_URL="secretref:database-url" \
+    APP_NAME="FastAPI on Azure Container Apps" \
+    DEBUG="false"
+
+# Set database URL as secret
+az containerapp secret set \
+  --name $CONTAINER_APP_NAME \
+  --resource-group $RESOURCE_GROUP \
+  --secrets database-url="<YOUR_DATABASE_URL_HERE>"
+
+# Get the app URL
+az containerapp show \
+  --name $CONTAINER_APP_NAME \
+  --resource-group $RESOURCE_GROUP \
+  --query properties.configuration.ingress.fqdn \
+  --output tsv
+```
+
+### Option 3: Step-by-Step Manual Deployment
+
+If you prefer more control:
+
+#### Step 1: Create Azure Container Registry
+
+```bash
+RESOURCE_GROUP="rg-fastapi-postgres"
+ACR_NAME="fastapiregistry$(date +%s)"
+
+az acr create \
+  --resource-group $RESOURCE_GROUP \
+  --name $ACR_NAME \
+  --sku Basic \
+  --admin-enabled true
+```
+
+#### Step 2: Build and Push Docker Image
+
+```bash
+# Login to ACR
+az acr login --name $ACR_NAME
+
+# Build and push
+az acr build \
+  --registry $ACR_NAME \
+  --image fastapi-app:v1 \
+  --file Dockerfile \
+  .
+```
+
+#### Step 3: Create Container Apps Environment
+
+```bash
+CONTAINER_APP_ENV="fastapi-env"
+LOCATION="spaincentral"
+
+az containerapp env create \
+  --name $CONTAINER_APP_ENV \
+  --resource-group $RESOURCE_GROUP \
+  --location $LOCATION
+```
+
+#### Step 4: Deploy Container App
+
+```bash
+CONTAINER_APP_NAME="fastapi-app"
+ACR_SERVER=$(az acr show --name $ACR_NAME --query loginServer -o tsv)
+
+az containerapp create \
+  --name $CONTAINER_APP_NAME \
+  --resource-group $RESOURCE_GROUP \
+  --environment $CONTAINER_APP_ENV \
+  --image "$ACR_SERVER/fastapi-app:v1" \
+  --target-port 8000 \
+  --ingress external \
+  --registry-server $ACR_SERVER \
+  --cpu 0.5 \
+  --memory 1.0Gi \
+  --min-replicas 1 \
+  --max-replicas 5
+```
+
+#### Step 5: Configure Environment Variables
+
+```bash
+# Add database connection as secret
+az containerapp secret set \
+  --name $CONTAINER_APP_NAME \
+  --resource-group $RESOURCE_GROUP \
+  --secrets database-url="postgresql+psycopg://user:pass@server.postgres.database.azure.com:5432/db?sslmode=require"
+
+# Update app to use the secret
+az containerapp update \
+  --name $CONTAINER_APP_NAME \
+  --resource-group $RESOURCE_GROUP \
+  --set-env-vars \
+    DATABASE_URL="secretref:database-url" \
+    APP_NAME="FastAPI on Azure Container Apps" \
+    DEBUG="false"
+```
+
+#### Step 6: Get Application URL
+
+```bash
+# Get the public URL
+APP_URL=$(az containerapp show \
+  --name $CONTAINER_APP_NAME \
+  --resource-group $RESOURCE_GROUP \
+  --query properties.configuration.ingress.fqdn \
+  --output tsv)
+
+echo "Application URL: https://$APP_URL"
+echo "API Docs: https://$APP_URL/docs"
+echo "Health Check: https://$APP_URL/health"
+```
+
+### Update Deployment (CI/CD)
+
+When you make changes to your code:
+
+```bash
+# Rebuild and push new image
+az acr build \
+  --registry $ACR_NAME \
+  --image fastapi-app:v2 \
+  --file Dockerfile \
+  .
+
+# Update container app with new image
+az containerapp update \
+  --name $CONTAINER_APP_NAME \
+  --resource-group $RESOURCE_GROUP \
+  --image "$ACR_SERVER/fastapi-app:v2"
+```
+
+### Scaling Configuration
+
+Azure Container Apps auto-scales based on HTTP traffic:
+
+```bash
+# Update scaling rules
+az containerapp update \
+  --name $CONTAINER_APP_NAME \
+  --resource-group $RESOURCE_GROUP \
+  --min-replicas 1 \
+  --max-replicas 10 \
+  --scale-rule-name http-rule \
+  --scale-rule-type http \
+  --scale-rule-http-concurrency 50
+```
+
+### Monitor and Logs
+
+```bash
+# View logs
+az containerapp logs show \
+  --name $CONTAINER_APP_NAME \
+  --resource-group $RESOURCE_GROUP \
+  --follow
+
+# View metrics
+az monitor metrics list \
+  --resource $CONTAINER_APP_NAME \
+  --resource-group $RESOURCE_GROUP \
+  --resource-type Microsoft.App/containerApps \
+  --metric Requests
+```
+
+### Cost Optimization
+
+Azure Container Apps pricing:
+
+- **Consumption plan**: Pay only for what you use
+- **vCPU**: ~$0.000024/second (~$1.80/month for 1 vCPU)
+- **Memory**: ~$0.000003/second (~$0.23/month for 1 GB)
+- **Free tier**: 180,000 vCPU-seconds and 360,000 GiB-seconds per month
+
+```bash
+# Stop the app (scale to 0)
+az containerapp update \
+  --name $CONTAINER_APP_NAME \
+  --resource-group $RESOURCE_GROUP \
+  --min-replicas 0 \
+  --max-replicas 0
+
+# Restart (scale back up)
+az containerapp update \
+  --name $CONTAINER_APP_NAME \
+  --resource-group $RESOURCE_GROUP \
+  --min-replicas 1 \
+  --max-replicas 5
+```
+
+### Cleanup
+
+```bash
+# Delete container app
+az containerapp delete \
+  --name $CONTAINER_APP_NAME \
+  --resource-group $RESOURCE_GROUP \
+  --yes
+
+# Delete container registry
+az acr delete \
+  --name $ACR_NAME \
+  --resource-group $RESOURCE_GROUP \
+  --yes
+
+# Delete entire resource group (includes database, registry, container app)
+az group delete \
+  --name $RESOURCE_GROUP \
+  --yes
+```
+
+### Troubleshooting
+
+**Container fails to start:**
+
+- Check logs: `az containerapp logs show --name $CONTAINER_APP_NAME -g $RESOURCE_GROUP --follow`
+- Verify DATABASE_URL secret is set correctly
+- Ensure firewall rules allow Azure services
+
+**Can't access the app:**
+
+- Verify ingress is set to "external"
+- Check the FQDN is correct
+- Allow a few minutes for DNS propagation
+
+**High costs:**
+
+- Reduce min-replicas to 0 when not in use
+- Use smaller CPU/memory allocation (0.25 vCPU, 0.5Gi)
+- Enable auto-scaling with appropriate limits
 
 ## Development
 
@@ -492,7 +951,3 @@ uv run ruff format .
 ## License
 
 MIT
-
-## Contributing
-
-Contributions are welcome! Please feel free to submit a Pull Request.
